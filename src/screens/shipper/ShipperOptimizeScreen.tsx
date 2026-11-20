@@ -186,7 +186,7 @@ export default function ShipperOptimizeScreen() {
                     <View style={styles.truckMetaRow}>
                       <MaterialIcons name="local-shipping" size={14} color="#5D5F5F" />
                       <Text style={styles.truckMetaText}>
-                        {opp.truckType} · {opp.availableCapacity}T spare · Match your {opp.compatibleShipments.length} shipment(s)
+                        {opp.route} · {opp.availableCapacity}T spare · Match your {opp.compatibleShipments.length} shipment(s)
                       </Text>
                     </View>
                   </View>

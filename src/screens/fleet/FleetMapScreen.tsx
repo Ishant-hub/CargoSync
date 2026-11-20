@@ -358,7 +358,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
   },
   map: {
-    ...StyleSheet.absoluteFillObject,
+    ...(StyleSheet.absoluteFill as any),
   },
 
   // Dark Top Header

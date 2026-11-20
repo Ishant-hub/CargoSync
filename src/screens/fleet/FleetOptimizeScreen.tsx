@@ -300,7 +300,7 @@ function ConsolidationTab({
               <View style={styles.truckMetaRow}>
                 <MaterialIcons name="local-shipping" size={15} color="#5D5F5F" />
                 <Text style={styles.truckMetaText}>
-                  {opp.truckRegistration} · {opp.truckType}
+                  {opp.truckRegistration} · {opp.route}
                 </Text>
               </View>
             </View>
@@ -329,9 +329,9 @@ function ConsolidationTab({
               <View key={i} style={styles.consignmentItem}>
                 <View style={styles.flexRowCenter}>
                   <View style={styles.blackDot} />
-                  <Text style={styles.consignmentName}>{s.id}: {s.weight}T cargo</Text>
+                  <Text style={styles.consignmentName}>{s.shipmentId}: {s.weight}T cargo</Text>
                 </View>
-                <Text style={styles.consignmentCity}>{s.delivery.city}</Text>
+                <Text style={styles.consignmentCity}>{s.destination?.city || 'Destination'}</Text>
               </View>
             ))}
 
