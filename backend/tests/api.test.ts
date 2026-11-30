@@ -21,6 +21,13 @@ describe('CargoSync Phase 4: Backend Foundation & Security Suite', () => {
     mockPrisma.invitations.length = 0;
     mockPrisma.verificationDocs.length = 0;
     mockPrisma.auditLogs.length = 0;
+    mockPrisma.shipments.length = 0;
+    mockPrisma.trucks.length = 0;
+    mockPrisma.bookings.length = 0;
+    mockPrisma.trips.length = 0;
+    mockPrisma.tripShipments.length = 0;
+    mockPrisma.tripStops.length = 0;
+    mockPrisma.tripLocations.length = 0;
     app = createApp();
   });
 

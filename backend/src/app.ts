@@ -13,6 +13,13 @@ import { companyRouter } from './modules/company/company.routes';
 import { invitationRouter } from './modules/invitation/invitation.routes';
 import { documentRouter } from './modules/document/document.routes';
 import { verificationRouter } from './modules/verification/verification.routes';
+import { shipmentRouter } from './modules/shipment/shipment.routes';
+import { truckRouter } from './modules/truck/truck.routes';
+import { matchingRouter } from './modules/matching/matching.routes';
+import { bookingRouter } from './modules/booking/booking.routes';
+import { tripRouter } from './modules/trip/trip.routes';
+import { fleetRouter } from './modules/fleet/fleet.routes';
+import { trackingRouter } from './modules/tracking/tracking.routes';
 import { swaggerSpec } from './docs/swagger';
 
 export function createApp(): Application {
@@ -84,6 +91,13 @@ export function createApp(): Application {
   app.use('/api/v1/invitations', invitationRouter);
   app.use('/api/v1/documents', documentRouter);
   app.use('/api/v1/verification', verificationRouter);
+  app.use('/api/v1/shipments', shipmentRouter);
+  app.use('/api/v1/trucks', truckRouter);
+  app.use('/api/v1/matching', matchingRouter);
+  app.use('/api/v1/bookings', bookingRouter);
+  app.use('/api/v1/trips', tripRouter);
+  app.use('/api/v1/fleet', fleetRouter);
+  app.use('/api/v1/tracking', trackingRouter);
 
   // 404 handler
   app.use((req: Request, res: Response) => {

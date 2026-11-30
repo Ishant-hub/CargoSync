@@ -97,6 +97,17 @@ model User {
   reviewedDocs         VerificationDocument[] @relation("DocumentReviewer")
   performedAuditLogs   VerificationAuditLog[] @relation("AuditPerformer")
 
+  // Shipment relations
+  shipments            Shipment[]             @relation("UserShipments")
+
+  // Truck relations
+  trucks               Truck[]                @relation("UserTrucks")
+
+  // Booking & Trip relations
+  bookingsAsShipper    Booking[]              @relation("UserBookings")
+  tripsAsDriver        Trip[]                 @relation("DriverTrips")
+  createdTrips         Trip[]                 @relation("TripCreator")
+
   @@index([email])
   @@index([phone])
   @@index([role])
@@ -120,6 +131,10 @@ model Company {
   memberships        CompanyMembership[]
   invitations        Invitation[]
   verificationDocs   VerificationDocument[] @relation("CompanyDocuments")
+  shipments          Shipment[]             @relation("CompanyShipments")
+  trucks             Truck[]                @relation("CompanyTrucks")
+  carrierBookings    Booking[]              @relation("CompanyBookings")
+  trips              Trip[]                 @relation("CompanyTrips")
 
   @@index([gstin])
   @@index([adminId])
@@ -220,3 +235,377 @@ model VerificationAuditLog {
   @@index([entityType])
   @@index([performedById])
 }
+
+// ─── Phase 6: Shipment Management ──────────────────────
+
+enum ShipmentStatus {
+  DRAFT
+  POSTED
+  BOOKED
+  IN_TRANSIT
+  DELIVERED
+  CANCELLED
+}
+
+enum ShipmentCategory {
+  GENERAL_CARGO
+  PERISHABLE
+  FRAGILE
+  HAZARDOUS
+  ELECTRONICS
+  HEAVY_MACHINERY
+  AGRICULTURE
+  TEXTILES
+  PHARMACEUTICAL
+  OTHER
+}
+
+enum TruckType {
+  OPEN_BODY
+  CONTAINER
+  TRAILER
+  TANKER
+  REFRIGERATED
+  FLATBED
+  ANY
+}
+
+model Shipment {
+  id                         String           @id @default(uuid())
+  shipmentNumber             String           @unique
+  title                      String?
+  goodsDescription           String
+  category                   ShipmentCategory @default(GENERAL_CARGO)
+  status                     ShipmentStatus   @default(DRAFT)
+
+  // Pickup Details
+  pickupAddress              String
+  pickupCity                 String
+  pickupState                String?
+  pickupPincode              String?
+  pickupLat                  Float
+  pickupLng                  Float
+  pickupContactName          String
+  pickupContactPhone         String
+  pickupWindowStart          DateTime
+  pickupWindowEnd            DateTime
+
+  // Delivery Details
+  deliveryAddress            String
+  deliveryCity               String
+  deliveryState              String?
+  deliveryPincode            String?
+  deliveryLat                Float
+  deliveryLng                Float
+  deliveryContactName        String
+  deliveryContactPhone       String
+  deliveryWindowStart        DateTime?
+  deliveryWindowEnd          DateTime
+
+  // Physical Specifications
+  weightKg                   Float
+  quantity                   Int?
+  volumeCbm                  Float?
+  lengthCm                   Float?
+  widthCm                    Float?
+  heightCm                   Float?
+
+  // Vehicle Requirements
+  requiredTruckType          TruckType        @default(ANY)
+  requiredCapacityTonnes     Float?
+
+  // Special Handling & Instructions
+  specialInstructions        String?
+  fragile                    Boolean          @default(false)
+  requiresTemperatureControl Boolean          @default(false)
+  temperatureMin             Float?
+  temperatureMax             Float?
+
+  // Pricing & Commercial
+  estimatedPrice             Float?
+  currency                   String           @default("INR")
+
+  // Cancellation Details
+  cancelledAt                DateTime?
+  cancellationReason         String?
+
+  // Ownership & Tenancy
+  shipperId                  String
+  shipper                    User             @relation("UserShipments", fields: [shipperId], references: [id], onDelete: Cascade)
+  companyId                  String?
+  company                    Company?         @relation("CompanyShipments", fields: [companyId], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  createdAt                  DateTime         @default(now())
+  updatedAt                  DateTime         @updatedAt
+
+  // Booking & Trip relations
+  bookings                   Booking[]
+  tripShipments              TripShipment[]
+  tripStops                  TripStop[]
+
+  @@index([shipperId])
+  @@index([companyId])
+  @@index([status])
+  @@index([category])
+  @@index([pickupCity])
+  @@index([deliveryCity])
+  @@index([createdAt])
+}
+
+// ─── Phase 7: Truck Matching & Fleet Model ──────────────
+
+enum TruckStatus {
+  AVAILABLE
+  ON_TRIP
+  MAINTENANCE
+  INACTIVE
+}
+
+model Truck {
+  id                      String        @id @default(uuid())
+  registrationNumber      String        @unique
+  truckType               TruckType     @default(OPEN_BODY)
+  capacityTonnes          Float
+  availableCapacityTonnes Float
+  volumeCapacityCbm       Float?
+  lengthMeters            Float?
+  widthMeters             Float?
+  heightMeters            Float?
+  status                  TruckStatus   @default(AVAILABLE)
+
+  // Current Base / Location
+  currentCity             String
+  currentState            String?
+  currentLat              Float
+  currentLng              Float
+
+  // Destination / Planned Corridor (if heading to destination or returning)
+  destinationCity         String?
+  destinationLat          Float?
+  destinationLng          Float?
+
+  // Availability Window
+  availableFrom           DateTime      @default(now())
+  availableUntil          DateTime?
+
+  // Equipment & Capabilities
+  hasRefrigeration        Boolean       @default(false)
+  hasLiftgate             Boolean       @default(false)
+  hasGpsTracking          Boolean       @default(false)
+  hazmatCertified         Boolean       @default(false)
+  temperatureMin          Float?
+  temperatureMax          Float?
+
+  // Driver / Contact reference
+  driverName              String?
+  driverPhone             String?
+
+  // Ownership & Tenancy
+  ownerId                 String?
+  owner                   User?         @relation("UserTrucks", fields: [ownerId], references: [id], onDelete: SetNull)
+  companyId               String?
+  company                 Company?      @relation("CompanyTrucks", fields: [companyId], references: [id], onDelete: Cascade)
+
+  // Timestamps
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  // Booking & Trip relations
+  bookings                Booking[]
+  trips                   Trip[]
+
+  @@index([truckType])
+  @@index([status])
+  @@index([companyId])
+  @@index([ownerId])
+  @@index([currentCity])
+  @@index([availableFrom])
+}
+
+// ─── Phase 8: Booking & Trip Management ───────────────
+
+enum BookingStatus {
+  PENDING
+  ACCEPTED
+  CONFIRMED
+  REJECTED
+  CANCELLED
+}
+
+enum TripStatus {
+  PLANNED
+  ASSIGNED
+  STARTED
+  COMPLETED
+  CANCELLED
+}
+
+enum StopType {
+  PICKUP
+  DELIVERY
+}
+
+enum StopStatus {
+  PENDING
+  ARRIVED
+  COMPLETED
+  SKIPPED
+}
+
+model Booking {
+  id                 String         @id @default(uuid())
+  bookingNumber      String         @unique
+  shipmentId         String
+  truckId            String
+  shipperId          String
+  carrierCompanyId   String?
+  carrierUserId      String?
+  status             BookingStatus  @default(PENDING)
+  agreedPrice        Float?
+  currency           String         @default("INR")
+  notes              String?
+  rejectionReason    String?
+  cancellationReason String?
+  cancelledById      String?
+  tripId             String?
+
+  acceptedAt         DateTime?
+  confirmedAt        DateTime?
+  rejectedAt         DateTime?
+  cancelledAt        DateTime?
+
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  // Relations
+  shipment           Shipment       @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  truck              Truck          @relation(fields: [truckId], references: [id], onDelete: Cascade)
+  shipper            User           @relation("UserBookings", fields: [shipperId], references: [id], onDelete: Cascade)
+  carrierCompany     Company?       @relation("CompanyBookings", fields: [carrierCompanyId], references: [id], onDelete: SetNull)
+  trip               Trip?          @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  tripShipments      TripShipment[]
+
+  @@index([shipmentId])
+  @@index([truckId])
+  @@index([shipperId])
+  @@index([carrierCompanyId])
+  @@index([status])
+  @@index([tripId])
+  @@index([createdAt])
+}
+
+model Trip {
+  id                 String         @id @default(uuid())
+  tripNumber         String         @unique
+  truckId            String
+  driverId           String?
+  companyId          String?
+  creatorId          String
+  status             TripStatus     @default(PLANNED)
+
+  plannedDeparture   DateTime?
+  plannedArrival     DateTime?
+  actualDeparture    DateTime?
+  actualArrival      DateTime?
+  totalDistanceKm    Float?
+  notes              String?
+  cancellationReason String?
+  cancelledAt        DateTime?
+
+  // Phase 9: Live tracking & telemetry fields
+  currentLat         Float?
+  currentLng         Float?
+  currentHeading     Float?
+  currentSpeed       Float?
+  currentAccuracy    Float?
+  lastLocationAt     DateTime?
+
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  // Relations
+  truck              Truck          @relation(fields: [truckId], references: [id], onDelete: Restrict)
+  driver             User?          @relation("DriverTrips", fields: [driverId], references: [id], onDelete: SetNull)
+  company            Company?       @relation("CompanyTrips", fields: [companyId], references: [id], onDelete: SetNull)
+  creator            User           @relation("TripCreator", fields: [creatorId], references: [id], onDelete: Restrict)
+  bookings           Booking[]
+  tripShipments      TripShipment[]
+  stops              TripStop[]
+  locations          TripLocation[]
+
+  @@index([truckId])
+  @@index([driverId])
+  @@index([companyId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model TripShipment {
+  id                 String         @id @default(uuid())
+  tripId             String
+  shipmentId         String
+  bookingId          String?
+  loadedWeightKg     Float
+  createdAt          DateTime       @default(now())
+
+  trip               Trip           @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  shipment           Shipment       @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  booking            Booking?       @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@unique([tripId, shipmentId])
+  @@index([tripId])
+  @@index([shipmentId])
+}
+
+model TripStop {
+  id                 String         @id @default(uuid())
+  tripId             String
+  shipmentId         String?
+  stopNumber         Int
+  stopType           StopType
+  city               String
+  state              String?
+  address            String
+  latitude           Float
+  longitude          Float
+  contactName        String?
+  contactPhone       String?
+  plannedTime        DateTime?
+  actualTime         DateTime?
+  status             StopStatus     @default(PENDING)
+  notes              String?
+
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  trip               Trip           @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  shipment           Shipment?      @relation(fields: [shipmentId], references: [id], onDelete: SetNull)
+
+  @@index([tripId])
+  @@index([shipmentId])
+  @@index([status])
+  @@index([stopNumber])
+}
+
+// ─── Phase 9: Live Tracking & Fleet Management ────────
+
+model TripLocation {
+  id                 String         @id @default(uuid())
+  tripId             String
+  latitude           Float
+  longitude          Float
+  heading            Float?
+  speed              Float?
+  accuracy           Float?
+  timestamp          DateTime
+  createdAt          DateTime       @default(now())
+
+  trip               Trip           @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  @@index([tripId, timestamp(sort: Desc)])
+  @@index([tripId])
+}
+
+
+
