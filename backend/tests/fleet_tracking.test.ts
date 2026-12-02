@@ -473,6 +473,39 @@ describe('CargoSync Phase 9: Fleet Management & Live Tracking Backend Suite', ()
       expect(res.body.data[0].driver.name).toBe('Rajesh Kumar Driver');
       expect(res.body.data[0].stops.length).toBe(2);
     });
+
+    it('enforces fleet ownership isolation across companies and individual owners', async () => {
+      const otherFleetManager = {
+        userId: '20000000-0000-4000-a000-000000000099',
+        email: 'other.fleet@cargosync.in',
+        role: 'FLEET_MANAGER',
+        accountType: 'COMPANY',
+        companyId: 'c0000000-0000-4000-a000-000000000099',
+        companyRole: 'FLEET_MANAGER',
+      };
+      const tokenOtherFleet = signToken(otherFleetManager as any);
+
+      // Overview shows 0 trucks and 0 active trips for unrelated company
+      const overviewRes = await request(app)
+        .get('/api/v1/fleet/overview')
+        .set('Authorization', `Bearer ${tokenOtherFleet}`);
+      expect(overviewRes.status).toBe(200);
+      expect(overviewRes.body.data.totalTrucks).toBe(0);
+      expect(overviewRes.body.data.activeTripsCount).toBe(0);
+
+      // Accessing another company's truck details is blocked (403)
+      const truckDetailRes = await request(app)
+        .get(`/api/v1/fleet/trucks/${testTruckId}`)
+        .set('Authorization', `Bearer ${tokenOtherFleet}`);
+      expect(truckDetailRes.status).toBe(403);
+
+      // Active trips list does not leak Company A trips
+      const activeTripsRes = await request(app)
+        .get('/api/v1/fleet/active-trips')
+        .set('Authorization', `Bearer ${tokenOtherFleet}`);
+      expect(activeTripsRes.status).toBe(200);
+      expect(activeTripsRes.body.data.length).toBe(0);
+    });
   });
 
   // ───────────────────────────────────────────────────────────────────
@@ -668,6 +701,110 @@ describe('CargoSync Phase 9: Fleet Management & Live Tracking Backend Suite', ()
       expect(res.body.success).toBe(true);
       expect(res.body.data.tripId).toBe(activeTripId);
     });
+
+    it('allows company shipper colleague to track authorized company shipment trip', async () => {
+      const companyId = 'c0000000-0000-4000-a000-000000000777';
+      const companyShipperCreator = {
+        userId: '10000000-0000-4000-a000-000000000701',
+        email: 'creator.shipper@comp.in',
+        role: 'SHIPPER',
+        accountType: 'COMPANY',
+        companyId,
+        companyRole: 'MEMBER',
+      };
+      const companyShipperColleague = {
+        userId: '10000000-0000-4000-a000-000000000702',
+        email: 'colleague.shipper@comp.in',
+        role: 'SHIPPER',
+        accountType: 'COMPANY',
+        companyId,
+        companyRole: 'MEMBER',
+      };
+      const tokenCreator = signToken(companyShipperCreator as any);
+      const tokenColleague = signToken(companyShipperColleague as any);
+
+      mockPrisma.companies.push({
+        id: companyId,
+        legalName: 'Shipper Corp Pvt Ltd',
+        businessType: 'MANUFACTURER',
+        gstin: '07BBBBB1111B1Z5',
+        registeredAddress: 'Noida Sector 62',
+        adminId: companyShipperCreator.userId,
+        verificationStatus: 'VERIFIED',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      mockPrisma.memberships.push(
+        {
+          id: 'mem-ship-1',
+          userId: companyShipperCreator.userId,
+          companyId,
+          role: 'MEMBER',
+          status: 'ACTIVE',
+          joinedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        {
+          id: 'mem-ship-2',
+          userId: companyShipperColleague.userId,
+          companyId,
+          role: 'MEMBER',
+          status: 'ACTIVE',
+          joinedAt: new Date(),
+          updatedAt: new Date(),
+        }
+      );
+
+      const shpRes = await request(app)
+        .post('/api/v1/shipments')
+        .set('Authorization', `Bearer ${tokenCreator}`)
+        .send({
+          title: 'Company Export Lot',
+          goodsDescription: 'Machined aluminum parts',
+          category: 'GENERAL_CARGO',
+          pickupAddress: 'Sector 62, Noida',
+          pickupCity: 'Noida',
+          pickupLat: 28.6279,
+          pickupLng: 77.3649,
+          pickupContactName: 'Noida Dispatch',
+          pickupContactPhone: '+919811111111',
+          pickupWindowStart: '2026-12-05T08:00:00.000Z',
+          pickupWindowEnd: '2026-12-05T14:00:00.000Z',
+          deliveryAddress: 'Jaipur Logistics Hub',
+          deliveryCity: 'Jaipur',
+          deliveryLat: 26.9124,
+          deliveryLng: 75.7873,
+          deliveryContactName: 'Jaipur Receiver',
+          deliveryContactPhone: '+919822222222',
+          deliveryWindowEnd: '2026-12-06T18:00:00.000Z',
+          weightKg: 3500,
+          requiredTruckType: 'CONTAINER',
+          companyId,
+          status: 'POSTED',
+        });
+
+      const bkRes = await request(app)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${tokenCreator}`)
+        .send({ shipmentId: shpRes.body.data.id, truckId: testTruckId2 });
+      const bkId = bkRes.body.data.id;
+      await request(app).post(`/api/v1/bookings/${bkId}/accept`).set('Authorization', `Bearer ${tokenFleetManager}`);
+      await request(app).post(`/api/v1/bookings/${bkId}/confirm`).set('Authorization', `Bearer ${tokenCreator}`);
+
+      const tripRes = await request(app)
+        .post('/api/v1/trips')
+        .set('Authorization', `Bearer ${tokenFleetManager}`)
+        .send({ bookingIds: [bkId], driverId: driver2.userId });
+      const companyTripId = tripRes.body.data.id;
+
+      // Colleague in the same shipper company can track the trip (phone still masked)
+      const trackRes = await request(app)
+        .get(`/api/v1/tracking/trips/${companyTripId}`)
+        .set('Authorization', `Bearer ${tokenColleague}`);
+      expect(trackRes.status).toBe(200);
+      expect(trackRes.body.data.tripId).toBe(companyTripId);
+      expect(trackRes.body.data.driver.phone).toBeUndefined();
+    });
   });
 
   // ───────────────────────────────────────────────────────────────────
@@ -726,6 +863,120 @@ describe('CargoSync Phase 9: Fleet Management & Live Tracking Backend Suite', ()
         .set('Authorization', `Bearer ${tokenDriver1}`);
       expect(checkTracking.body.data.progress.completedStops).toBe(2);
       expect(checkTracking.body.data.progress.isCompleted).toBe(true);
+    });
+
+    it('tracks consolidated trip stops sequentially with shipment associations', async () => {
+      // Create two shipments booked onto the same truck (testTruckId2)
+      const shp3Res = await request(app)
+        .post('/api/v1/shipments')
+        .set('Authorization', `Bearer ${tokenShipper1}`)
+        .send({
+          title: 'Consolidated Parcel C',
+          goodsDescription: 'Textiles cartons',
+          category: 'TEXTILES',
+          pickupAddress: 'Panipat Industrial Estate',
+          pickupCity: 'Panipat',
+          pickupLat: 29.3909,
+          pickupLng: 76.9635,
+          pickupContactName: 'Panipat Sender',
+          pickupContactPhone: '+919833333333',
+          pickupWindowStart: '2026-12-05T10:00:00.000Z',
+          pickupWindowEnd: '2026-12-05T16:00:00.000Z',
+          deliveryAddress: 'Jaipur Textile Market',
+          deliveryCity: 'Jaipur',
+          deliveryLat: 26.922,
+          deliveryLng: 75.7789,
+          deliveryContactName: 'Jaipur Buyer',
+          deliveryContactPhone: '+919844444444',
+          deliveryWindowEnd: '2026-12-06T20:00:00.000Z',
+          weightKg: 2500,
+          requiredTruckType: 'CONTAINER',
+          status: 'POSTED',
+        });
+
+      const shp4Res = await request(app)
+        .post('/api/v1/shipments')
+        .set('Authorization', `Bearer ${tokenShipper1}`)
+        .send({
+          title: 'Consolidated Parcel D',
+          goodsDescription: 'Packaging material',
+          category: 'GENERAL_CARGO',
+          pickupAddress: 'Sonipat Industrial Area',
+          pickupCity: 'Sonipat',
+          pickupLat: 28.9931,
+          pickupLng: 77.0151,
+          pickupContactName: 'Sonipat Sender',
+          pickupContactPhone: '+919855555555',
+          pickupWindowStart: '2026-12-05T11:00:00.000Z',
+          pickupWindowEnd: '2026-12-05T17:00:00.000Z',
+          deliveryAddress: 'Jaipur Industrial Estate',
+          deliveryCity: 'Jaipur',
+          deliveryLat: 26.905,
+          deliveryLng: 75.79,
+          deliveryContactName: 'Jaipur Buyer 2',
+          deliveryContactPhone: '+919866666666',
+          deliveryWindowEnd: '2026-12-06T21:00:00.000Z',
+          weightKg: 3000,
+          requiredTruckType: 'CONTAINER',
+          status: 'POSTED',
+        });
+
+      const bA = await request(app)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${tokenShipper1}`)
+        .send({ shipmentId: shp3Res.body.data.id, truckId: testTruckId2 });
+      await request(app).post(`/api/v1/bookings/${bA.body.data.id}/accept`).set('Authorization', `Bearer ${tokenFleetManager}`);
+      await request(app).post(`/api/v1/bookings/${bA.body.data.id}/confirm`).set('Authorization', `Bearer ${tokenShipper1}`);
+
+      const bB = await request(app)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${tokenShipper1}`)
+        .send({ shipmentId: shp4Res.body.data.id, truckId: testTruckId2 });
+      await request(app).post(`/api/v1/bookings/${bB.body.data.id}/accept`).set('Authorization', `Bearer ${tokenFleetManager}`);
+      await request(app).post(`/api/v1/bookings/${bB.body.data.id}/confirm`).set('Authorization', `Bearer ${tokenShipper1}`);
+
+      const tripRes = await request(app)
+        .post('/api/v1/trips')
+        .set('Authorization', `Bearer ${tokenFleetManager}`)
+        .send({
+          bookingIds: [bA.body.data.id, bB.body.data.id],
+          driverId: driver2.userId,
+        });
+      expect(tripRes.status).toBe(201);
+      const consolidatedTripId = tripRes.body.data.id;
+
+      await request(app)
+        .patch(`/api/v1/trips/${consolidatedTripId}/status`)
+        .set('Authorization', `Bearer ${tokenDriver2}`)
+        .send({ status: 'STARTED' });
+
+      const track = await request(app)
+        .get(`/api/v1/tracking/trips/${consolidatedTripId}`)
+        .set('Authorization', `Bearer ${tokenFleetManager}`);
+      const stops = track.body.data.stops;
+      expect(stops.length).toBe(4);
+      expect(stops[0].stopType).toBe('PICKUP');
+      expect(stops[1].stopType).toBe('PICKUP');
+      expect(stops[2].stopType).toBe('DELIVERY');
+      expect(stops[3].stopType).toBe('DELIVERY');
+      expect(stops[0].shipmentId).toBeDefined();
+      expect(stops[1].shipmentId).toBeDefined();
+
+      // Complete all 4 stops sequentially
+      for (const st of stops) {
+        const res = await request(app)
+          .patch(`/api/v1/tracking/trips/${consolidatedTripId}/stops/${st.id}`)
+          .set('Authorization', `Bearer ${tokenDriver2}`)
+          .send({ status: 'COMPLETED' });
+        expect(res.status).toBe(200);
+      }
+
+      const finalTrack = await request(app)
+        .get(`/api/v1/tracking/trips/${consolidatedTripId}`)
+        .set('Authorization', `Bearer ${tokenShipper1}`);
+      expect(finalTrack.body.data.progress.totalStops).toBe(4);
+      expect(finalTrack.body.data.progress.completedStops).toBe(4);
+      expect(finalTrack.body.data.progress.isCompleted).toBe(true);
     });
   });
 
@@ -851,6 +1102,57 @@ describe('CargoSync Phase 9: Fleet Management & Live Tracking Backend Suite', ()
 
       // Unrelated shipper: unauthorized
       expect(await checkUserTripAuthorization(shipper2 as any, activeTripId)).toBe(false);
+    });
+
+    it('broadcasts stop_progress and trip_status_change events to authorized room members', async () => {
+      const fleetClient = ioClient(`http://localhost:${serverPort}`, {
+        auth: { token: tokenFleetManager },
+        transports: ['websocket'],
+      });
+      await new Promise<void>((resolve) => fleetClient.on('connect', () => resolve()));
+
+      await new Promise<any>((resolve) => {
+        fleetClient.emit('join_trip', { tripId: activeTripId }, (res: any) => resolve(res));
+      });
+
+      const track = await request(app)
+        .get(`/api/v1/tracking/trips/${activeTripId}`)
+        .set('Authorization', `Bearer ${tokenFleetManager}`);
+      const stop1Id = track.body.data.stops[0].id;
+
+      const stopPromise = new Promise<any>((resolve) => {
+        fleetClient.on('stop_progress', (data) => resolve(data));
+      });
+
+      await request(app)
+        .patch(`/api/v1/tracking/trips/${activeTripId}/stops/${stop1Id}`)
+        .set('Authorization', `Bearer ${tokenDriver1}`)
+        .send({ status: 'ARRIVED' });
+
+      const stopEvent = await stopPromise;
+      expect(stopEvent.tripId).toBe(activeTripId);
+      expect(stopEvent.stopId).toBe(stop1Id);
+      expect(stopEvent.status).toBe('ARRIVED');
+
+      const statusPromise = new Promise<any>((resolve) => {
+        fleetClient.on('trip_status_change', (data) => resolve(data));
+      });
+
+      await request(app)
+        .patch(`/api/v1/trips/${activeTripId}/status`)
+        .set('Authorization', `Bearer ${tokenDriver1}`)
+        .send({ status: 'COMPLETED' });
+
+      const statusEvent = await statusPromise;
+      expect(statusEvent.tripId).toBe(activeTripId);
+      expect(statusEvent.status).toBe('COMPLETED');
+
+      const leaveRes = await new Promise<any>((resolve) => {
+        fleetClient.emit('leave_trip', { tripId: activeTripId }, (res: any) => resolve(res));
+      });
+      expect(leaveRes.success).toBe(true);
+
+      fleetClient.disconnect();
     });
   });
 });

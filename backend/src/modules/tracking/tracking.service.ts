@@ -1,4 +1,5 @@
 import { prisma } from '../../config/prisma';
+import { env } from '../../config/env';
 import { AppError } from '../../middlewares/error.middleware';
 import { CreateLocationUpdateInput, UpdateStopProgressInput } from './tracking.schema';
 import { broadcastLocationUpdate, broadcastStopProgress } from '../../socket';
@@ -72,18 +73,19 @@ export async function submitLocationUpdate(
     }
   }
 
-  // 4. Rate limiting: avoid excessive update frequency (< 1000ms minimum interval)
+  // 4. Rate limiting: avoid excessive update frequency using configurable interval
+  const minIntervalMs = env.LOCATION_UPDATE_MIN_INTERVAL_MS;
   const now = Date.now();
   const lastUpdateMs = lastLocationUpdateEpochByTrip.get(tripId);
-  if (lastUpdateMs && now - lastUpdateMs < 1000) {
+  if (lastUpdateMs && now - lastUpdateMs < minIntervalMs) {
     throw new AppError(
-      'Location update rate limit exceeded: minimum interval is 1 second',
+      `Location update rate limit exceeded: minimum interval is ${minIntervalMs}ms`,
       429
     );
   }
   lastLocationUpdateEpochByTrip.set(tripId, now);
 
-  // 5. Persist Location History
+  // 5. Persist Location History (bounded by LOCATION_HISTORY_MAX_POINTS)
   const locationRecord = await prisma.tripLocation.create({
     data: {
       tripId,
@@ -95,6 +97,25 @@ export async function submitLocationUpdate(
       timestamp: updateTimestamp,
     },
   });
+
+  // Prune older location history beyond configured retention limit
+  const maxPoints = env.LOCATION_HISTORY_MAX_POINTS;
+  if (maxPoints > 0) {
+    const staleLocations = await prisma.tripLocation.findMany({
+      where: { tripId },
+      orderBy: { timestamp: 'desc' },
+      skip: maxPoints,
+      take: 100,
+    });
+    if (staleLocations.length > 0) {
+      await prisma.tripLocation.deleteMany({
+        where: {
+          tripId,
+          id: { in: staleLocations.map((l) => l.id) },
+        },
+      });
+    }
+  }
 
   // 6. Update current trip location
   await prisma.trip.update({
@@ -369,7 +390,8 @@ export async function updateStopProgress(
   const isCarrier =
     trip.creatorId === actor.userId ||
     (trip.truck && trip.truck.ownerId === actor.userId) ||
-    (trip.companyId && actor.companyId && trip.companyId === actor.companyId);
+    (trip.companyId && actor.companyId && trip.companyId === actor.companyId) ||
+    (trip.truck && trip.truck.companyId && actor.companyId && trip.truck.companyId === actor.companyId);
   const isPlatformAdmin = actor.role === 'PLATFORM_ADMIN';
 
   if (!isDriver && !isCarrier && !isPlatformAdmin) {
@@ -379,6 +401,10 @@ export async function updateStopProgress(
   const currentStop = trip.stops.find((s) => s.id === stopId);
   if (!currentStop) {
     throw new AppError('Trip stop not found', 404);
+  }
+
+  if (trip.status === 'COMPLETED' || trip.status === 'CANCELLED') {
+    throw new AppError(`Cannot update stops for a trip in '${trip.status}' status`, 400);
   }
 
   // Sequential Validation: all stops before this one (stopNumber < currentStop.stopNumber)
@@ -397,9 +423,12 @@ export async function updateStopProgress(
     }
   }
 
-  // Valid status transitions: PENDING -> ARRIVED -> COMPLETED
-  if (currentStop.status === 'COMPLETED' && input.status !== 'COMPLETED') {
-    throw new AppError('Cannot change status of a completed stop', 400);
+  // Valid status transitions: PENDING -> ARRIVED -> COMPLETED (or PENDING/ARRIVED -> SKIPPED)
+  if ((currentStop.status === 'COMPLETED' || currentStop.status === 'SKIPPED') && input.status !== currentStop.status) {
+    throw new AppError(`Cannot change status of a '${currentStop.status}' stop`, 400);
+  }
+  if (currentStop.status === 'ARRIVED' && input.status === 'PENDING') {
+    throw new AppError("Cannot revert an 'ARRIVED' stop back to 'PENDING'", 400);
   }
 
   const updateData: any = {

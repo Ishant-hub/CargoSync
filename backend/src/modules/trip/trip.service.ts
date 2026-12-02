@@ -2,7 +2,8 @@ import { randomUUID } from 'crypto';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../middlewares/error.middleware';
 import { calculateHaversineDistanceKm } from '../../utils/distance';
-import { broadcastTripStatusChange, broadcastStopProgress } from '../../socket';
+import { broadcastTripStatusChange } from '../../socket';
+import { updateStopProgress } from '../tracking/tracking.service';
 import {
   CreateTripInput,
   AssignDriverInput,
@@ -538,69 +539,7 @@ export async function updateStopStatus(
   stopId: string,
   input: UpdateStopStatusInput
 ) {
-  const trip = await prisma.trip.findUnique({
-    where: { id: tripId },
-    include: {
-      truck: true,
-      stops: { orderBy: { stopNumber: 'asc' } },
-    },
-  });
-
-  if (!trip) {
-    throw new AppError('Trip not found', 404);
-  }
-
-  const isCarrier = await verifyCarrierAccess(trip.truck, actor);
-  const isAssignedDriver = trip.driverId === actor.userId;
-
-  if (!isCarrier && !isAssignedDriver && actor.role !== 'PLATFORM_ADMIN') {
-    throw new AppError('You do not have permission to update stops on this trip', 403);
-  }
-
-  const currentStop = trip.stops.find((s) => s.id === stopId);
-
-  if (!currentStop || currentStop.tripId !== tripId) {
-    throw new AppError('Trip stop not found', 404);
-  }
-
-  // Sequential Stop Validation: all stops before this one must be COMPLETED or SKIPPED
-  if (input.status === 'ARRIVED' || input.status === 'COMPLETED') {
-    const precedingStops = trip.stops.filter((s) => s.stopNumber < currentStop.stopNumber);
-    const incompletePreceding = precedingStops.find(
-      (s) => s.status !== 'COMPLETED' && s.status !== 'SKIPPED'
-    );
-
-    if (incompletePreceding) {
-      throw new AppError(
-        `Cannot update stop ${currentStop.stopNumber} to '${input.status}': Preceding stop ${incompletePreceding.stopNumber} (${incompletePreceding.city}) is still in '${incompletePreceding.status}' status. Stops must be completed in order.`,
-        400
-      );
-    }
-  }
-
-  const updateData: any = {
-    status: input.status,
-    notes: input.notes !== undefined ? input.notes : currentStop.notes,
-  };
-
-  if (input.status === 'COMPLETED' || input.status === 'ARRIVED') {
-    updateData.actualTime = new Date();
-  }
-
-  const updatedStop = await prisma.tripStop.update({
-    where: { id: stopId },
-    data: updateData,
-  });
-
-  // Broadcast stop progress via Socket.IO
-  broadcastStopProgress(tripId, {
-    stopId,
-    stopNumber: currentStop.stopNumber,
-    status: input.status,
-    actualTime: updateData.actualTime ? updateData.actualTime.toISOString() : null,
-  });
-
-  return updatedStop;
+  return updateStopProgress(actor, tripId, stopId, input);
 }
 
 // ─── 6. View Trip Details ────────────────────────────────────────────

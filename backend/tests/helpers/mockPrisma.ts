@@ -1385,10 +1385,12 @@ export function createMockPrisma() {
         }
         let count = 0;
         for (let i = tripLocations.length - 1; i >= 0; i--) {
-          if (where.tripId && tripLocations[i].tripId === where.tripId) {
-            tripLocations.splice(i, 1);
-            count++;
-          }
+          const loc = tripLocations[i];
+          if (where.tripId && loc.tripId !== where.tripId) continue;
+          if (where.id?.in && Array.isArray(where.id.in) && !where.id.in.includes(loc.id)) continue;
+          if (where.id?.notIn && Array.isArray(where.id.notIn) && where.id.notIn.includes(loc.id)) continue;
+          tripLocations.splice(i, 1);
+          count++;
         }
         return { count };
       }),

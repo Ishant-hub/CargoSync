@@ -13,6 +13,8 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('*'),
   RATE_LIMIT_WINDOW_MS: z.string().transform((val) => parseInt(val, 10)).default('900000'),
   RATE_LIMIT_MAX_REQUESTS: z.string().transform((val) => parseInt(val, 10)).default('100'),
+  LOCATION_UPDATE_MIN_INTERVAL_MS: z.string().transform((val) => parseInt(val, 10)).default('1000'),
+  LOCATION_HISTORY_MAX_POINTS: z.string().transform((val) => parseInt(val, 10)).default('200'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
   // AWS S3 / Storage configuration
